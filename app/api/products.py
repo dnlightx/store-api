@@ -1,40 +1,45 @@
-from fastapi import APIRouter, HTTPException
-from app.schemas.products import Product, ProductCreate
+from fastapi import APIRouter, HTTPException, Depends
+from app.schemas.products import ProductBase, ProductCreate # had to rename product cause of naming conflict with model name
+from app.db.database import get_db
+from sqlalchemy import select
+from app.models.products import Product
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
-products: list[dict] = [{"id": 1, "Title": "Orange"}, {"id": 2, "Title": "Orakapple"}, {"id": 3, "Title": "Apple"}]
 
-# get all products or a certain amount of products, use of query parameters here
 @router.get("/")
-def get_products(n: int = None):
-    return products[:n]
+async def get_products(db = Depends(get_db)):
+    stmt = select(Product)
+    product = await db.scalars(stmt)
+    all_products = product.all()
+    return all_products
 
 # get by id
-@router.get("/{id}", response_model = Product)
-def get_by_id(id: int):
-    for product in products:
-        if product["id"] == id:
-            return product
-    raise HTTPException(status_code=404, detail="product not found")
-
+@router.get("/{id}", response_model = ProductBase)
+async def get_by_id(id: int, db = Depends(get_db)):  
+    product = await db.get(Product, id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="product not found")
+    return product
+    
 
 # create a product
-@router.post("/", response_model = Product)
-def create_product(payload: ProductCreate):
-    new_id = max([product["id"] for product in products]) + 1
+@router.post("/", response_model = ProductBase)
+async def create_product(payload: ProductCreate, db = Depends(get_db)):
     new_data = payload.model_dump()
-    new_product = {"id": new_id, **new_data}
-    products.append(new_product)
-    return {"created product": new_product}
-
+    new_product = Product(**new_data)
+    db.add(new_product)
+    await db.commit()
+    await db.refresh(new_product)
+    return new_product
 
 
 # del a product
-@router.delete("/{id}, response_model = Product")
-def del_product(id: int):
-    for product in products:
-            if product["id"] == id:
-                products.remove(product)
-                return {"deleted product": product}
-    raise HTTPException(status_code=404, detail="product not found")
+@router.delete("/{id}")
+async def del_product(id: int, db = Depends(get_db)):
+    product = await db.get(Product, id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="product not found")
+    
+    await db.delete(product)
+    await db.commit()

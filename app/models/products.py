@@ -6,3 +6,4 @@ class Product(Base): # make sure we pass in base from db so we can eventually cr
     
     id: Mapped[int] = mapped_column(primary_key=True) # now our db will auto prevent duplicate ids and auto increment id
     Title: Mapped[str]
+    price: Mapped[int] 

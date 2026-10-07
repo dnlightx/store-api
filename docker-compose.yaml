@@ -12,3 +12,5 @@ services:
         - pgdata:/var/lib/postgresql/data
 volumes: 
     pgdata:
+  
+# docker compose exec db psql -U promise -d store_api

@@ -9,9 +9,11 @@ AsyncLocalSession = async_sessionmaker(bind=async_engine)
 class Base(DeclarativeBase):
     pass
 
-def get_db():
-    db = AsyncLocalSession
+async def get_db():
+    db = AsyncLocalSession()
     try:
         yield db
     finally:
-        db.close
+        await db.close()
+# needed to make the function async and add await to the db.close()
+# will eventually change to async with as
