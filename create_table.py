@@ -1,6 +1,7 @@
 import asyncio
 from app.db.database import Base, async_engine
 from app.models.products import Product
+from app.models.users import Users
 
 # Base.metadata.create_all(async_engine)
 
