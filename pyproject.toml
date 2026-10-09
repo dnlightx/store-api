@@ -8,7 +8,9 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "asyncpg>=0.31.0",
+    "bcrypt==4.0.0",
     "fastapi[standard]>=0.141.1",
+    "passlib>=1.7.4",
     "sqlalchemy[asyncio]>=2.1.1",
 ]
 

@@ -8,5 +8,6 @@ class User(Base):
     name: Mapped[str]
     email: Mapped[str] = mapped_column(unique=True)
     role: Mapped[str] = mapped_column(default="customer")
-    # hashed_password: Mapped[str] # add jwt soon
+    hashed_password: Mapped[str] 
+    # # add jwt soon
     

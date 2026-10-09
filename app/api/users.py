@@ -3,6 +3,7 @@ from sqlalchemy import select
 from app.schemas.users import UserCreate, UserResponse
 from app.models.users import User
 from app.db.database import get_db
+from app.auth.security import hash_password
 
 router = APIRouter(prefix="/users", tags=["User"])
 
@@ -22,8 +23,7 @@ async def get_users(id : int, db = Depends(get_db)):
 
 @router.post("/")
 async def create_user(payload: UserCreate, db = Depends(get_db)):
-    data = payload.model_dump()
-    new_user = User(**data)
+    new_user = User(name = payload.name, email = payload.email, hashed_password = hash_password(payload.password)) # we don't dump the whole payload anymore since we dont want to commit the users password to the db
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
@@ -39,5 +39,24 @@ async def delete_user(id: int, db = Depends(get_db)):
     await db.refresh(user)
     return {"Deleted user": user}
 
+async def check_email(email: str, db = Depends(get_db)) -> bool:
+    stmt = select(User).where(User.email == email)
+    user = await db.scalars(stmt)
+    if user.first(): # must add .first(), unless it's a scalar result which is just a result object
+        return True
+    else:
+        return False
+    
+@router.post("/register")
+async def register(payload: UserCreate, db = Depends(get_db)):
+    email_exists = await check_email(payload.email, db) # await the async function
+    if email_exists:
+        return "email already exists"
+    else:
+        new_user = User(name = payload.name, email = payload.email, hashed_password = hash_password(payload.password))
+        db.add(new_user)
+        await db.commit()
+        await db.refresh(new_user)
+        return f"registered : {new_user}"
 # TODO
-# add register and login, auth, jwt, dependencies
+# add login, auth, jwt, dependencies
