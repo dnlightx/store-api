@@ -1,9 +1,9 @@
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy import select
-from app.schemas.users import UserCreate, UserResponse
+from app.schemas.users import UserCreate, UserResponse, UserLogin
 from app.models.users import User
 from app.db.database import get_db
-from app.auth.security import hash_password
+from app.auth.security import hash_password, verify_password
 
 router = APIRouter(prefix="/users", tags=["User"])
 
@@ -47,7 +47,7 @@ async def check_email(email: str, db = Depends(get_db)) -> bool:
     else:
         return False
     
-@router.post("/register")
+@router.post("/register/")
 async def register(payload: UserCreate, db = Depends(get_db)):
     email_exists = await check_email(payload.email, db) # await the async function
     if email_exists:
@@ -58,5 +58,20 @@ async def register(payload: UserCreate, db = Depends(get_db)):
         await db.commit()
         await db.refresh(new_user)
         return f"registered : {new_user}"
+    
+@router.post("/login/")
+async def login(payload: UserLogin, db = Depends(get_db)):
+    stmt = select(User).where(User.email == payload.email)
+    result = await db.scalars(stmt)
+    user = result.first()
+    if user: 
+        password_match = verify_password(payload.password, user.hashed_password) # actually get the hashed password for that useremail
+        if password_match:
+            return "Logged in"
+        else:
+            return "incorrect password"
+    else:
+        return "email doesnt exist. create an account"
+
 # TODO
 # add login, auth, jwt, dependencies
