@@ -1,10 +1,13 @@
 import jwt
 from datetime import datetime, timezone, timedelta
 from passlib.context import CryptContext
+from dotenv import load_dotenv
+import os
 
-SECRET_KEY = "very long top secret 32 bytes+ key"
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+load_dotenv()
+SECRET_KEY = os.getenv("SECRET_KEY")
+ALGORITHM = os.getenv("ALGORITHM")
+ACCESS_TOKEN_EXPIRE_MINUTES = os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES")
 
 pwd_context = CryptContext(schemes = ["bcrypt"])
 
@@ -24,4 +27,3 @@ def create_access_token(payload: dict):
 
 def decode_access_token(token: str): # returns the payload, get the dict back from str token
     return jwt.decode(token, SECRET_KEY, [ALGORITHM]) # jwt expects list of algorithm for decoding
-
