@@ -4,7 +4,7 @@ from app.schemas.users import UserCreate, UserResponse, UserLogin
 from app.models.users import User
 from app.db.database import get_db
 from app.auth.security import hash_password, verify_password, create_access_token
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_admin
 
 router = APIRouter(prefix="/users", tags=["User"])
 
@@ -30,15 +30,15 @@ async def create_user(payload: UserCreate, db = Depends(get_db)):
     await db.refresh(new_user)
     return new_user
 
-@router.delete("/{id}")
-async def delete_user(id: int, db = Depends(get_db)):
-    user = await db.get(User, id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    db.delete(user)
-    await db.commit()
-    await db.refresh(user)
-    return {"Deleted user": user}
+# @router.delete("/{id}")
+# async def delete_user(id: int, db = Depends(get_db)):
+#     user = await db.get(User, id)
+#     if user is None:
+#         raise HTTPException(status_code=404, detail="User not found")
+#     db.delete(user)
+#     await db.commit()
+#     await db.refresh(user)
+#     return {"Deleted user": user}
 
 async def check_email(email: str, db = Depends(get_db)) -> bool:
     stmt = select(User).where(User.email == email)
@@ -80,3 +80,13 @@ async def login(payload: UserLogin, db = Depends(get_db)):
 def get_user(current_user = Depends(get_current_user)):
     return current_user
 
+
+@router.delete("/{id}")
+async def delete_user(id: int, admin = Depends(require_admin), db = Depends(get_db)):
+    user = await db.get(User, id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    await db.delete(user)
+    await db.commit()
+    await db.refresh(user)

@@ -19,3 +19,16 @@ async def get_current_user(token: str = Depends(oauth2_scheme), db = Depends(get
         return user
     else:
         raise HTTPException(status_code=401, detail="id doesnt exist")
+    
+async def require_admin(user = Depends(get_current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="unauthorised request")
+    return user
+
+# generalised require role, instead of a different function for each role:
+async def require_role(role: str):
+    def check_role(user = Depends(get_current_user)):
+        if user.role != role:
+            raise HTTPException(status_code=403, detail="unauthorised request")
+        return user
+    return check_role
