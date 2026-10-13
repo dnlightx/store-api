@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException, Depends
-from app.schemas.products import ProductBase, ProductCreate # had to rename product cause of naming conflict with model name
+from app.schemas.products import ProductBase, ProductCreate, InventoryCreate
 from app.db.database import get_db
 from sqlalchemy import select
-from app.models.products import Product
+from app.models.products import Product, Inventory
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
@@ -43,3 +43,21 @@ async def del_product(id: int, db = Depends(get_db)):
     
     await db.delete(product)
     await db.commit()
+
+
+@router.post("/inventory/")
+async def create_inventory(payload: InventoryCreate, db = Depends(get_db)):
+    id = payload.product_id
+    product = await db.get(Product, id)
+    if product is None:
+            raise HTTPException(status_code=404, detail="product not found")
+        
+    inventory = await db.get(Inventory, id)
+    if inventory is None:
+        new_inventory = Inventory(**payload.model_dump())
+        db.add(new_inventory)
+        await db.commit()
+        await db.refresh(new_inventory)
+        return new_inventory
+    else:
+        return f"Inventory exists already: {inventory}"
