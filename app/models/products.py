@@ -14,7 +14,7 @@ class Inventory(Base):
     __tablename__ = "inventory"
     
     id: Mapped[int] = mapped_column(primary_key=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), unique=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"), unique=True) # saying that a product cannot have multiple inventories
     stock: Mapped[int] = mapped_column(default=0)
     
     

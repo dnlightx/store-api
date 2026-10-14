@@ -10,5 +10,12 @@ class ProductCreate(BaseModel):
     price: int = Field(...)
     
 class InventoryCreate(BaseModel):
-    product_id: int = Field(...)
-    stock: int = Field(...)
+    product_id: int
+    stock: int 
+    
+class OrderItemCreate(BaseModel):
+    product_id: int
+    quantity: int
+
+class OrderCreate(BaseModel):
+    items: list[OrderItemCreate]
