@@ -75,54 +75,41 @@ async def get_inventory(db = Depends(get_db)):
 
 @router.post("/order/")
 async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depends(get_current_user)):
-    total_price = 0
-    for item in payload.items:
-        product = await db.get(Product, item.product_id)
-        if product is None:
+    try:
+        total_price = 0
+        for item in payload.items:
+            product = await db.get(Product, item.product_id)
+            if product is None:
                 raise HTTPException(status_code=404, detail="product not found")
+                
             
-        total_price += product.price # for price
+            # for checking valid inventory
+            stmt = select(Inventory).where(Inventory.product_id == item.product_id)
+            result = await db.scalars(stmt)
+            inventory = result.first()
+            if inventory is None:
+                raise HTTPException(status_code=404, detail="inventory not found")
+            
+            # checking valid order quantity
+            available_stock = inventory.stock
+            if item.quantity > available_stock:
+                raise HTTPException(status_code=400, detail=f"exceeded available stock. available stock: {available_stock}")
+            
+            total_price += product.price * item.quantity # calculate price by quantity because a user can order multiple units of an item
+            inventory.stock -= item.quantity
+            
+        new_order = Order(user_id = user.id, total_amount = total_price)
+        db.add(new_order)
+        await db.flush() # should be flush instead because the order is still pending and we don't want to finalise the order yet
         
-        # for stock
-        stmt = select(Inventory).where(Inventory.product_id == item.product_id)
-        result = await db.scalars(stmt)
-        inventory = result.first()
-        available_stock = inventory.stock
-        if payload.quantity > available_stock:
-            return "exceeded available stock"
-    
-        inventory.stock -= item.quantity
+        # we have made sure the items are valid, and created the order, so we also create the order items for each item in items
+        for item in payload.items:
+            product = await db.get(Product, item.product_id) # this is bad practice because im querying postgres twice
+            new_item = OrderItem(order_id = new_order.id, product_id = item.product_id, quantity = item.quantity, price = product.price)
+            db.add(new_item)
+            await db.flush()
         
-    new_order = Order(user_id = user.id, total_amount = total_price)
-    db.add(new_order)
-    db.commit()
-    
-    for item in payload.items:
-        product = await db.get(Product, item.product_id)
-        new_item = OrderItem(order_id = new_order.id, product_id = item.product_id, quantity = item.quantity, price = product.price)
-        db.add(new_item)
-        db.commit()
-
-# incomplete but this is the base model
-
-
-# base model for order item which i used to build up the order, we must create order, before each order item
-# @router.post("/order_item/")
-# async def order_item(payload: OrderItemCreate, db = Depends(get_db)):
-#     product = await db.get(Product, payload.product_id)
-#     if product is None:
-#             raise HTTPException(status_code=404, detail="product not found")
-
-#     stmt = select(Inventory).where(Inventory.product_id == payload.product_id)
-#     result = await db.scalars(stmt)
-#     inventory = result.first()
-#     available_stock = inventory.stock
-#     if payload.quantity > available_stock:
-#         return "exceeded available stock"
-    
-#     inventory.stock -= payload.quantity
-#     new_order = OrderItem(**payload.model_dump())
-#     db.add(new_order)
-#     await db.commit()
-#     await db.refresh(new_order)
-#     return f"order created: {new_order}"
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise

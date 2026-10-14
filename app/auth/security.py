@@ -21,7 +21,7 @@ def verify_password(plain: str, hashed: str):
 # jwt
 def create_access_token(payload: dict):
     to_encode = payload.copy()
-    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, ALGORITHM) # returns the token
 

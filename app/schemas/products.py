@@ -15,7 +15,7 @@ class InventoryCreate(BaseModel):
     
 class OrderItemCreate(BaseModel):
     product_id: int
-    quantity: int
+    quantity: int = Field(gt=0) # order quantites must be strictly greater than 0, cant order 0 or negative
 
 class OrderCreate(BaseModel):
-    items: list[OrderItemCreate]
+    items: list[OrderItemCreate] = Field(min_length=1) # at least 1 item in the order, can't have an order of 0 items
