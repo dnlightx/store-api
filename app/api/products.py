@@ -84,7 +84,7 @@ async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depend
                 
             
             # for checking valid inventory
-            stmt = select(Inventory).where(Inventory.product_id == item.product_id)
+            stmt = select(Inventory).where(Inventory.product_id == item.product_id).with_for_update() # with for update is locking that inventory row for that transaction. this helps with concurrency
             result = await db.scalars(stmt)
             inventory = result.first()
             if inventory is None:
@@ -107,9 +107,49 @@ async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depend
             product = await db.get(Product, item.product_id) # this is bad practice because im querying postgres twice
             new_item = OrderItem(order_id = new_order.id, product_id = item.product_id, quantity = item.quantity, price = product.price)
             db.add(new_item)
-            await db.flush()
         
         await db.commit()
+        return f"Order created: {new_order}"
+        
     except Exception:
         await db.rollback()
         raise
+
+# separating payment from creating endpoint
+@router.post("/order/{order_id}/pay")
+async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_current_user)):
+    # need to add logic to prevent paid status -> failed and paid -> paid
+    order = await db.get(Order, order_id)  
+    if order is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    
+    if order.user_id != user.id:
+        raise HTTPException(status_code=403, detail="not your order")
+    
+    payment_success = await process_payment(order.total_amount)
+    if payment_success:
+        order.status = "paid"
+    else:
+        order.status = "failed"
+        
+        # restore the inventory stock
+        stmt = select(OrderItem).where(OrderItem.order_id == order.id)
+        result = await db.scalars(stmt)
+        items = result.all() # get all order items tied to this order
+        for item in items:
+            stmt = select(Inventory).where(Inventory.product_id == item.product_id)
+            result = await db.scalars(stmt)
+            inventory = result.first() # get the inventory of this order item
+            inventory.stock += item.quantity # restore the stock
+        
+    await db.commit()
+    return order
+
+
+async def process_payment(amount: float) -> bool:
+    # fake payment simulator that just returns a bool
+    if amount <= 0:
+        return False
+    
+    return True
+    
