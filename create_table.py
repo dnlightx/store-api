@@ -3,7 +3,7 @@ from app.db.database import Base, async_engine
 from app.models.products import Product
 from app.models.users import User
 
-# Base.metadata.create_all(async_engine)
+# Base.metadata.create_all(sync_engine)
 
 # change the creation to async since our engine is async
 async def create_table():

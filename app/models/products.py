@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey
+from sqlalchemy import ForeignKey, BigInteger
 from app.db.database import Base
 
 class Product(Base): # make sure we pass in base from db so we can eventually create our tables with metadata.create_all(engine)
@@ -35,4 +35,12 @@ class OrderItem(Base):
     quantity: Mapped[int] = mapped_column(default=1) # least you can order is 1
     price: Mapped[float]
 
+
+class Payment(Base):
+    __tablename__ = "payments"
     
+    id: Mapped[int] = mapped_column(primary_key= True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"))
+    reference: Mapped[str] # need a reference field to know the actual payment attempt, as payments for the same id can be retried
+    amount = mapped_column(BigInteger, nullable=False) # amount should be stored as int of smallest denomination, instead of float. foreign key says we must reference the value in the other table. and the column must be a unique/primary key field
+    status: Mapped[str] = mapped_column(default="started")

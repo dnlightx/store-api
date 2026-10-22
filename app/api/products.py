@@ -84,7 +84,7 @@ async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depend
                 
             
             # for checking valid inventory
-            stmt = select(Inventory).where(Inventory.product_id == item.product_id).with_for_update() # with for update is locking that inventory row for that transaction. this helps with concurrency
+            stmt = select(Inventory).where(Inventory.product_id == item.product_id).with_for_update() # with for update is locking that inventory row for that transaction. this helps with concurrency. *select for update
             result = await db.scalars(stmt)
             inventory = result.first()
             if inventory is None:
@@ -100,7 +100,7 @@ async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depend
             
         new_order = Order(user_id = user.id, total_amount = total_price)
         db.add(new_order)
-        await db.flush() # should be flush instead because the order is still pending and we don't want to finalise the order yet
+        await db.flush() # should be flush instead because the order is still pending and we don't want to finalise the order yet. well we're inserting without fully commiting, just so we can get order id
         
         # we have made sure the items are valid, and created the order, so we also create the order items for each item in items
         for item in payload.items:
@@ -152,4 +152,32 @@ async def process_payment(amount: float) -> bool:
         return False
     
     return True
+
+# get all orders for that user
+@router.get("/orders/")
+async def get_order(user = Depends(get_current_user), db = Depends(get_db)):
+    id = user.id
+    stmt = select(Order).where(Order.user_id == id)
+    result = await db.scalars(stmt)
+    orders = result.all()
+    return orders
+
+
+# get by order id
+@router.get("/orders/{order_id}")
+async def get_order_byid(order_id: int, user = Depends(get_current_user), db = Depends(get_db)):
+    id = user.id
+    stmt = select(Order).where(Order.user_id == id, Order.id == order_id)
+    result = await db.scalars(stmt)
+    order = result.first()
     
+    if order is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    
+    # get the order items for that order aswell
+    stmt = select(OrderItem).where(OrderItem.order_id == order_id)
+    result = await db.scalars(stmt)
+    all_itmes = result.all()
+    return {"Order": order, "Items": all_itmes}
+      
+
