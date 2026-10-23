@@ -2,8 +2,10 @@ from fastapi import APIRouter, HTTPException, Depends
 from app.schemas.products import ProductBase, ProductCreate, InventoryCreate,   OrderItemCreate, OrderCreate
 from app.db.database import get_db
 from sqlalchemy import select
-from app.models.products import Product, Inventory, OrderItem, Order
+from app.models.products import Product, Inventory, OrderItem, Order, Payment
 from app.auth.dependencies import get_current_user
+from uuid import uuid4
+from app.services.paystack import initialise_payment
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
@@ -145,13 +147,103 @@ async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_
     await db.commit()
     return order
 
-
-async def process_payment(amount: float) -> bool:
-    # fake payment simulator that just returns a bool
-    if amount <= 0:
-        return False
+@router.post("/order/{order_id}/pay")
+async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_current_user)):
+    stmt = select(Order).where(Order.id == order_id).with_for_update()
+    result = await db.scalars(stmt)
+    order = result.first()
     
-    return True
+    # check order status first
+    if order is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    
+    if order.user_id != user.id:
+        raise HTTPException(status_code=403, detail="not your order")
+        
+    if order.status == "paid":
+        raise HTTPException(status_code=409, detail="order paid already")
+    
+    if order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="order cancelled")
+    
+    # we dont check order status for pending, cause orders are pending by default when created, and does not that a payment has actually been initiated. we confirm from the payment table
+    
+    # get payment
+    stmt = select(Payment).where(Payment.order_id == order_id).order_by(Payment.id.desc()).limit(1) # this guarantees it's the most recent payment trial
+    result = await db.scalars(stmt)
+    payment = result.first()
+    
+    if payment is not None:
+    # we'll need rollbacks to release the locked row and abandon any unsaved changes and end the transaction
+        if payment.status == "initiating" or payment.status == "unknown":
+            reference = payment.reference
+            
+            await db.rollback()
+            
+            return {"reference": reference, "status": "pending_reconciliation", "message": "checking initialization status"}
+            
+                
+        if payment.status == "initialized": # return the checkout and url instead of creating a new payment
+            response_data = {"reference": payment.reference, "auth_url": payment.authorization_url, "status": "initialized"}
+            await db.rollback()
+            return response_data
+        
+        if payment.status == "success":
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="Payment has been made") 
+        
+        if payment.status == "failed":
+            pass # as good as the payment doesnt exist, so create a new one. and keep the current row as locked, no need for rollback()
+        
+        
+    # reaching here means payment doesnt exist so we then create one
+    
+    #  unique refrence
+    reference = uuid4().hex
+    
+    email = user.email
+    amount = order.total_amount
+    
+    payment = Payment(order_id = order_id, reference = reference, amount = amount, status = "initiating")
+    db.add(payment)
+    await db.commit() # commit to realease the row lock during external http request
+    
+    try:
+        data = await initialise_payment(email = email, amount = amount, reference = reference)
+        
+    except Exception: # if something goes wrong, lock that row and chnage it's status to unknown
+        stmt = select(Payment).where(Payment.reference == reference).with_for_update()
+        result = await db.scalars(stmt)
+        saved_payment = result.one() # .one() because we're looking for only 1 result and it raises result not found compared to .first()'s None
+        
+        if saved_payment.status == "initiating":
+            saved_payment.status = "unknown"
+            
+        await db.commit()
+        
+        return {"reference": reference, "status": "pending_reconciliation", "message": "payemnt outcome not yet known"}
+    
+    # if we reach here then all is good and we've "initialsed the payment", so we then save the paystack's response, save the auth url
+    if data["reference"] != reference:
+        raise HTTPException(status_code=502, detail="payment mismatch")
+    
+    stmt = select(Payment).where(Payment.reference == reference).with_for_update()
+    result = await db.scalars(stmt)
+    saved_payment = result.one()
+    
+    if saved_payment.status == "initiating":
+        saved_payment.authorization_url = data["authorization_url"]
+        saved_payment.status = "initialized"
+        
+    await db.commit()
+    
+    return {"reference": reference, "authorization_url": data["authorization_url"], "status": "initialized"} # return a 200 response, fully good here and initiated
+
+    
+    
+    
+
+
 
 # get all orders for that user
 @router.get("/orders/")

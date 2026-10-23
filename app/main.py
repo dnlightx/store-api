@@ -10,4 +10,4 @@ app.include_router(user_router)
 
 @app.get("/")
 def ping():
-    return "working"
+    return "active"
