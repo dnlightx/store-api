@@ -5,7 +5,8 @@ from sqlalchemy import select
 from app.models.products import Product, Inventory, OrderItem, Order, Payment
 from app.auth.dependencies import get_current_user
 from uuid import uuid4
-from app.services.paystack import initialise_payment
+from app.services.paystack import initialise_payment, verify_payment
+import httpx
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
@@ -235,14 +236,96 @@ async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_
         saved_payment.authorization_url = data["authorization_url"]
         saved_payment.status = "initialized"
         
+        await db.commit()
+        
+        return {"reference": reference, "authorization_url": data["authorization_url"], "status": "initialized"} # return a 200 response, fully good here and initiated
+
+    # if the status was changed by another request
+    current_status = saved_payment.status
+    
+    await db.rollback()
+    return {"reference": reference, "status": current_status, "message": "payment state changed"}
+    
+    
+@router.post("/payments/{reference}/verify")
+async def verify_order_payment(reference: str, user = Depends(get_current_user), db = Depends(get_db)):
+    stmt = select(Payment).where(Payment.reference == reference)
+    result = await db.scalars(stmt)
+    payment = result.first()
+    if payment is None:
+        raise HTTPException(status_code=404, detail="payment not found")
+    
+    order = await db.get(Order, payment.order_id)
+    if order is None or user.id != order.user_id:
+        raise HTTPException(status_code=404, detail="order not found")
+    
+    expected_amount = payment.amount
+    order_id = order.id # save values before rollback or commit
+    
+    await db.rollback() # release because we want to call an external api, paystack
+    
+    try:
+        transaction = await verify_payment(reference) # this returns the transaction dict of keys reference, amount, currency etc
+    except httpx.HTTPError: # in the case of a timeout or http error
+        raise HTTPException(status_code=501, detail="payment verification failed. try again later")
+    
+    # example limited response from paystack docs: {
+#   "status": true,
+#   "message": "Verification successful",
+#   "data": {
+#     "id": 4099260516,
+#     "domain": "test",
+#     "status": "success",
+#     "reference": "re4lyvq3s3",
+#     "receipt_number": null,
+#     "amount": 40333,
+#     "message": null,
+#     "gateway_response": "Successful",
+    
+    # then we verify those fields:
+    if transaction.get("reference") != reference or transaction.get("amount") != expected_amount or transaction.get("currency") != "NGN":
+        raise HTTPException(status_code=502, detail="data mismatch")
+    
+    # by here the fields are good, we then check the actual status
+    # example statuses from docs: abandoned, failed, ongoing, pending, processing, queued, reversed, success
+    
+    # first try to get the status
+    status = transaction.get("status")
+    
+    # group unresolved statuses
+    if status in ("ongoing", "pending", "processing", "queued"):
+        return {"reference": reference, "status": status}
+    
+    if status != "success":
+        return {"reference": reference, "status": status}
+    
+    # so proceed with transaction if status is success
+    stmt = select(Order).where(Order.id == order_id).with_for_update() # lock order withforupdate
+    
+    locked_order = (await db.scalars(stmt)).one()
+    
+    stmt = select(Payment).where(Payment.reference == reference).with_for_update()
+    locked_payment = (await db.scalars(stmt)).one() # lock payment aswell
+    
+    # sanity check just to make sure the status hasn't been changed already during the time we were locking
+    if locked_order.status == "paid":
+        await db.rollback()
+        return {"reference": reference, "status": "already paid"}
+
+
+    if locked_order.status != "pending":
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="oder pending")
+    
+    # at this stage we can breathe and mark payment as successful
+    locked_payment.status = "success"
+    locked_order.status = "paid"
+    
+    order_id = locked_order.id # save before commiting
+    
     await db.commit()
     
-    return {"reference": reference, "authorization_url": data["authorization_url"], "status": "initialized"} # return a 200 response, fully good here and initiated
-
-    
-    
-    
-
+    return {"reference": reference, "status": "success", "order id": order_id}
 
 
 # get all orders for that user
