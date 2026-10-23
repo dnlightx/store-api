@@ -43,5 +43,5 @@ class Payment(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"))
     reference: Mapped[str]  = mapped_column(unique=True) # need a reference field to know the actual payment attempt, as payments for the same id can be retried
     amount = mapped_column(BigInteger, nullable=False) # amount should be stored as int of smallest denomination, instead of float. foreign key says we must reference the value in the other table. and the column must be a unique/primary key field
-    status: Mapped[str] = mapped_column(default="initiating") # default to initializing
-    authorization_url: Mapped[str]
+    status: Mapped[str] = mapped_column(default="initiating") # default to initiating
+    authorization_url: Mapped[str | None] = mapped_column(nullable=True) # in the case when the url doesnt exist yet

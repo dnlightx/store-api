@@ -118,36 +118,8 @@ async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depend
         await db.rollback()
         raise
 
-# separating payment from creating endpoint
-@router.post("/order/{order_id}/pay")
-async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_current_user)):
-    # need to add logic to prevent paid status -> failed and paid -> paid
-    order = await db.get(Order, order_id)  
-    if order is None:
-        raise HTTPException(status_code=404, detail="order not found")
-    
-    if order.user_id != user.id:
-        raise HTTPException(status_code=403, detail="not your order")
-    
-    payment_success = await process_payment(order.total_amount)
-    if payment_success:
-        order.status = "paid"
-    else:
-        order.status = "failed"
-        
-        # restore the inventory stock
-        stmt = select(OrderItem).where(OrderItem.order_id == order.id)
-        result = await db.scalars(stmt)
-        items = result.all() # get all order items tied to this order
-        for item in items:
-            stmt = select(Inventory).where(Inventory.product_id == item.product_id)
-            result = await db.scalars(stmt)
-            inventory = result.first() # get the inventory of this order item
-            inventory.stock += item.quantity # restore the stock
-        
-    await db.commit()
-    return order
 
+# payment
 @router.post("/order/{order_id}/pay")
 async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_current_user)):
     stmt = select(Order).where(Order.id == order_id).with_for_update()
@@ -212,7 +184,7 @@ async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_
     try:
         data = await initialise_payment(email = email, amount = amount, reference = reference)
         
-    except Exception: # if something goes wrong, lock that row and chnage it's status to unknown
+    except (httpx.TimeoutException, httpx.RequestError, httpx.HTTPStatusError): # if something goes wrong, lock that row and chnage it's status to unknown
         stmt = select(Payment).where(Payment.reference == reference).with_for_update()
         result = await db.scalars(stmt)
         saved_payment = result.one() # .one() because we're looking for only 1 result and it raises result not found compared to .first()'s None
