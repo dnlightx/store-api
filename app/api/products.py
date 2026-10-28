@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Depends
-from app.schemas.products import ProductBase, ProductCreate, InventoryCreate,   OrderItemCreate, OrderCreate
+from app.schemas.products import ProductBase, ProductCreate, InventoryCreate, OrderItemCreate, OrderCreate
 from app.db.database import get_db
 from sqlalchemy import select
 from app.models.products import Product, Inventory, OrderItem, Order, Payment
@@ -7,6 +7,11 @@ from app.auth.dependencies import get_current_user
 from uuid import uuid4
 from app.services.paystack import initialise_payment, verify_payment
 import httpx
+from app.services.payment_finalization import finalize_payment
+# logging
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
@@ -117,6 +122,36 @@ async def create_order(payload: OrderCreate, db = Depends(get_db), user = Depend
     except Exception:
         await db.rollback()
         raise
+
+
+# get all orders for that user
+@router.get("/orders/")
+async def get_order(user = Depends(get_current_user), db = Depends(get_db)):
+    id = user.id
+    stmt = select(Order).where(Order.user_id == id)
+    result = await db.scalars(stmt)
+    orders = result.all()
+    return orders
+
+
+# get by order id
+@router.get("/orders/{order_id}")
+async def get_order_byid(order_id: int, user = Depends(get_current_user), db = Depends(get_db)):
+    id = user.id
+    stmt = select(Order).where(Order.user_id == id, Order.id == order_id)
+    result = await db.scalars(stmt)
+    order = result.first()
+    
+    if order is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    
+    # get the order items for that order aswell
+    stmt = select(OrderItem).where(OrderItem.order_id == order_id)
+    result = await db.scalars(stmt)
+    all_itmes = result.all()
+    return {"Order": order, "Items": all_itmes}
+      
+
 
 
 # payment
@@ -237,10 +272,33 @@ async def verify_order_payment(reference: str, user = Depends(get_current_user),
     await db.rollback() # release because we want to call an external api, paystack
     
     try:
-        transaction = await verify_payment(reference) # this returns the transaction dict of keys reference, amount, currency etc
+        data = await verify_payment(reference) # this returns the transaction dict of keys reference, amount, currency etc
     except httpx.HTTPError: # in the case of a timeout or http error
         raise HTTPException(status_code=501, detail="payment verification failed. try again later")
     
+    # first try to get the status
+    status = data.get("status")
+    
+    if status != "success":
+        return {"reference": reference, "status": status}
+    
+    # then continue if the status is success
+    try:
+        result = await finalize_payment(db=db, reference=data["reference"], amount=data["amount"], currency=data["currency"])
+
+    except Exception as exc:
+        await db.rollback()
+
+        logger.warning(f"Payment conflict: {exc}") 
+
+        raise HTTPException(status_code=503, detail="Payment requires reconciliation")
+
+    return {"reference": reference, "result": result}
+     
+     
+     
+    #old manual check
+         
     # example limited response from paystack docs: {
 #   "status": true,
 #   "message": "Verification successful",
@@ -254,77 +312,40 @@ async def verify_order_payment(reference: str, user = Depends(get_current_user),
 #     "message": null,
 #     "gateway_response": "Successful",
     
-    # then we verify those fields:
-    if transaction.get("reference") != reference or transaction.get("amount") != expected_amount or transaction.get("currency") != "NGN":
-        raise HTTPException(status_code=502, detail="data mismatch")
+    # # then we verify those fields:
+    # if transaction.get("reference") != reference or transaction.get("amount") != expected_amount or transaction.get("currency") != "NGN":
+    #     raise HTTPException(status_code=502, detail="data mismatch")
     
-    # by here the fields are good, we then check the actual status
-    # example statuses from docs: abandoned, failed, ongoing, pending, processing, queued, reversed, success
+    # # by here the fields are good, we then check the actual status
+    # # example statuses from docs: abandoned, failed, ongoing, pending, processing, queued, reversed, success
     
-    # first try to get the status
-    status = transaction.get("status")
+
     
-    # group unresolved statuses
-    if status in ("ongoing", "pending", "processing", "queued"):
-        return {"reference": reference, "status": status}
+    # # so proceed with transaction if status is success
+    # stmt = select(Order).where(Order.id == order_id).with_for_update() # lock order withforupdate
     
-    if status != "success":
-        return {"reference": reference, "status": status}
+    # locked_order = (await db.scalars(stmt)).one()
     
-    # so proceed with transaction if status is success
-    stmt = select(Order).where(Order.id == order_id).with_for_update() # lock order withforupdate
+    # stmt = select(Payment).where(Payment.reference == reference).with_for_update()
+    # locked_payment = (await db.scalars(stmt)).one() # lock payment aswell
     
-    locked_order = (await db.scalars(stmt)).one()
-    
-    stmt = select(Payment).where(Payment.reference == reference).with_for_update()
-    locked_payment = (await db.scalars(stmt)).one() # lock payment aswell
-    
-    # sanity check just to make sure the status hasn't been changed already during the time we were locking
-    if locked_order.status == "paid":
-        await db.rollback()
-        return {"reference": reference, "status": "already paid"}
+    # # sanity check just to make sure the status hasn't been changed already during the time we were locking
+    # if locked_order.status == "paid":
+    #     await db.rollback()
+    #     return {"reference": reference, "status": "already paid"}
 
 
-    if locked_order.status != "pending":
-        await db.rollback()
-        raise HTTPException(status_code=409, detail="oder pending")
+    # if locked_order.status != "pending":
+    #     await db.rollback()
+    #     raise HTTPException(status_code=409, detail="oder pending")
     
-    # at this stage we can breathe and mark payment as successful
-    locked_payment.status = "success"
-    locked_order.status = "paid"
+    # # at this stage we can breathe and mark payment as successful
+    # locked_payment.status = "success"
+    # locked_order.status = "paid"
     
-    order_id = locked_order.id # save before commiting
+    # order_id = locked_order.id # save before commiting
     
-    await db.commit()
+    # await db.commit()
     
-    return {"reference": reference, "status": "success", "order id": order_id}
-
-
-# get all orders for that user
-@router.get("/orders/")
-async def get_order(user = Depends(get_current_user), db = Depends(get_db)):
-    id = user.id
-    stmt = select(Order).where(Order.user_id == id)
-    result = await db.scalars(stmt)
-    orders = result.all()
-    return orders
-
-
-# get by order id
-@router.get("/orders/{order_id}")
-async def get_order_byid(order_id: int, user = Depends(get_current_user), db = Depends(get_db)):
-    id = user.id
-    stmt = select(Order).where(Order.user_id == id, Order.id == order_id)
-    result = await db.scalars(stmt)
-    order = result.first()
-    
-    if order is None:
-        raise HTTPException(status_code=404, detail="order not found")
-    
-    # get the order items for that order aswell
-    stmt = select(OrderItem).where(OrderItem.order_id == order_id)
-    result = await db.scalars(stmt)
-    all_itmes = result.all()
-    return {"Order": order, "Items": all_itmes}
-      
+    # return {"reference": reference, "status": "success", "order id": order_id}
 
