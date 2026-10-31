@@ -4,8 +4,10 @@ from app.db.database import Base
 from app.models.products import Product, Order, Payment
 from app.models.users import User
 import uuid
-
-
+import httpx
+from app.main import app
+from app.db.database import get_db
+from app.auth.dependencies import get_current_user
 
 TEST_DB_URL = "postgresql+asyncpg://store_test:store_test@localhost:5433/store_test"
 
@@ -61,3 +63,24 @@ async def seeded_payment(test_session_factory, test_user):
         await db.commit()
 
         return {"order_id": order.id, "payment_id": payment.id, "reference": payment.reference, "amount": payment.amount}
+
+
+@pytest.fixture
+async def client(test_session_factory, test_user):
+    async def override_get_db():
+        async with test_session_factory() as db:
+            yield db
+            
+    async def override_get_current_user():
+        return test_user
+
+    # Replace real dependencies with isolated test dependencies.
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_get_current_user
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(get_current_user, None)
+
