@@ -257,8 +257,7 @@ async def pay_for_order(order_id: int, db = Depends(get_db), user = Depends(get_
 @router.post("/payments/{reference}/verify")
 async def verify_order_payment(reference: str, user = Depends(get_current_user), db = Depends(get_db)):
     stmt = select(Payment).where(Payment.reference == reference)
-    result = await db.scalars(stmt)
-    payment = result.first()
+    payment = await db.scalar(stmt) # changed to scalar
     if payment is None:
         raise HTTPException(status_code=404, detail="payment not found")
     
