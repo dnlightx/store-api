@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Query
 from app.schemas.products import ProductBase, ProductCreate, InventoryCreate, OrderItemCreate, OrderCreate
 from app.db.database import get_db
 from sqlalchemy import select
@@ -8,6 +8,7 @@ from uuid import uuid4
 from app.services.paystack import initialise_payment, verify_payment
 import httpx
 from app.services.payment_finalization import finalize_payment
+from typing import Literal
 # logging
 import logging
 
@@ -17,9 +18,35 @@ router = APIRouter(prefix="/products", tags=["Products"])
 
 
 @router.get("/")
-async def get_products(db = Depends(get_db)):
+async def get_products(db = Depends(get_db), limit: int = Query(20, ge=1, le = 100), offset: int = Query(0, ge=0), search: str = Query(None, min_length=1), min_price: int = Query(None, ge=0), max_price: int = Query(None, ge=0), sort_by: Literal["id", "price", "title"] = "id", sort_order: Literal["asc", "desc"] = "asc"): 
+    # limit: 1 <= x <= 100, default of 20. offset, default of 0, greater or equal to 0. search by keyword would be str, def of none or at least 1 char
+    # sort by min and max price, sort by price id or title def of id, and then asc or desc
+    
     stmt = select(Product)
-    product = await db.scalars(stmt)
+    
+    # build the stmt before executing db query 
+    if search is not None:
+        stmt = stmt.where(Product.title.ilike(f"%{search}%"))
+
+    if min_price is not None:
+        stmt = stmt.where(Product.price >= min_price)
+
+    if max_price is not None:
+        stmt = stmt.where(Product.price <= max_price)
+
+    if min_price is not None and max_price is not None and min_price > max_price: # min price must be less than max price, still have to make sure both are not none, we can compare val of none >
+        raise HTTPException(status_code=422, detail="min_price cannot exceed max_price")
+    
+    columns = {"id": Product.id, "price": Product.price, "title": Product.title}
+    column_to_sort = columns[sort_by] # select by the provided str from the dict
+    
+    if sort_order == "desc":
+        stmt = stmt.order_by(column_to_sort.desc(), Product.id.desc()) # sort by column, then by id
+    else:
+        stmt = stmt.order_by(column_to_sort.asc(), Product.id.asc())   
+    
+    stmt = stmt.limit(limit).offset(offset)
+    product = await db.scalars(stmt)    
     all_products = product.all()
     return all_products
 
