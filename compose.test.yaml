@@ -6,6 +6,6 @@ services:
             POSTGRES_USER: store_test
             POSTGRES_PASSWORD: store_test
         ports: 
-        - "5433:5432"
+        - "5435:5432"
   
-# docker compose exec db psql -U promise -d store_api
+# docker compose -f compose.test.yaml exec postgres-test psql -U store_test -d store_test

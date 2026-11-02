@@ -9,7 +9,7 @@ from app.main import app
 from app.db.database import get_db
 from app.auth.dependencies import get_current_user
 
-TEST_DB_URL = "postgresql+asyncpg://store_test:store_test@localhost:5433/store_test"
+TEST_DB_URL = "postgresql+asyncpg://store_test:store_test@localhost:5435/store_test" # temporarily changed the host
 
 @pytest.fixture
 async def test_engine():
