@@ -1,9 +1,11 @@
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey, BigInteger
+from sqlalchemy import ForeignKey, BigInteger, Index
 from app.db.database import Base
 
 class Product(Base): # make sure we pass in base from db so we can eventually create our tables with metadata.create_all(engine)
     __tablename__ = "products"
+    
+    __table_args__ = (Index("ix_products_price_id", "price", "id"),) # adding indexing 
     
     id: Mapped[int] = mapped_column(primary_key=True) # now our db will auto prevent duplicate ids and auto increment id
     title: Mapped[str]

@@ -9,6 +9,7 @@ from app.services.paystack import initialise_payment, verify_payment
 import httpx
 from app.services.payment_finalization import finalize_payment
 from typing import Literal
+from collections import defaultdict
 # logging
 import logging
 
@@ -159,6 +160,35 @@ async def get_order(user = Depends(get_current_user), db = Depends(get_db)):
     result = await db.scalars(stmt)
     orders = result.all()
     return orders
+
+# get all order items for that user
+@router.get("/orderitems/")
+async def get_order(user = Depends(get_current_user), db = Depends(get_db), limit: int = Query(20, ge = 1, le = 100), offset: int = Query(0, ge=0)): 
+    # with pagination and query optimization to avoid n+1 problem
+    
+    stmt = select(Order).where(Order.user_id == user.id).order_by(Order.id.desc()).limit(limit).offset(offset)
+    result = await db.scalars(stmt)
+    all_orders = result.all()
+    
+    if not all_orders:
+        return {"items": [], "limit": limit, "offest": offset}
+    
+    order_ids = [order.id for order in all_orders]
+    
+    stmt = select(OrderItem).where(OrderItem.order_id.in_(order_ids)) # this builds a query to get all items that match all order ids
+    # this avoid n+1 because we dont run a query to get the items for "each order"
+    result = await db.scalars(stmt)
+    order_items = result.all()
+    
+    items_by_orderid = defaultdict(list)
+    for item in order_items:
+        items_by_orderid[item.order_id].append(item) # we group each item by orderid 
+    
+    result = []
+    for order in all_orders:
+        result.append({"id": order.id, "items": [item for item in items_by_orderid[order.id]]})
+    
+    return {"items": result, "limit": limit, "offest": offset}
 
 
 # get by order id
