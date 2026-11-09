@@ -10,6 +10,8 @@ import httpx
 from app.services.payment_finalization import finalize_payment
 from typing import Literal
 from collections import defaultdict
+from sqlalchemy.orm import selectinload
+from app.services.product_cache import get_product_cache
 # logging
 import logging
 
@@ -54,7 +56,8 @@ async def get_products(db = Depends(get_db), limit: int = Query(20, ge=1, le = 1
 # get by id
 @router.get("/{id}", response_model = ProductBase)
 async def get_by_id(id: int, db = Depends(get_db)):  
-    product = await db.get(Product, id)
+    product = await get_product_cache(id, db)
+    
     if product is None:
         raise HTTPException(status_code=404, detail="product not found")
     return product
@@ -161,6 +164,7 @@ async def get_order(user = Depends(get_current_user), db = Depends(get_db)):
     orders = result.all()
     return orders
 
+
 # get all order items for that user
 @router.get("/orderitems/")
 async def get_order(user = Depends(get_current_user), db = Depends(get_db), limit: int = Query(20, ge = 1, le = 100), offset: int = Query(0, ge=0)): 
@@ -187,6 +191,22 @@ async def get_order(user = Depends(get_current_user), db = Depends(get_db), limi
     result = []
     for order in all_orders:
         result.append({"id": order.id, "items": [item for item in items_by_orderid[order.id]]})
+
+    return {"items": result, "limit": limit, "offest": offset}
+
+    # batching version with .options(selectinload(Order.items))
+    
+    stmt = select(Order).options(selectinload(Order.items)).where(Order.user_id == user.id).order_by(Order.id.desc()).limit(limit).offset(offset)
+    result = await db.scalars(stmt)
+    all_orders = result.all()
+    
+    if not all_orders:
+        return {"items": [], "limit": limit, "offest": offset}
+
+    result = []
+    for order in all_orders:
+        # result.append({"id": order.id, "items": [item for item in items_by_orderid[order.id]]})
+        result.append({"itmes": [item for item in order.items]})
     
     return {"items": result, "limit": limit, "offest": offset}
 

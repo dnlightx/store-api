@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy import ForeignKey, BigInteger, Index
 from app.db.database import Base
 
@@ -27,6 +27,7 @@ class Order(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id")) # tieing an order or multiple orders to a user
     total_amount: Mapped[float] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(default="pending")
+    items: Mapped[list["OrderItem"]] = relationship(back_populates = "order")
     
 class OrderItem(Base):
     __tablename__ = "order_items"
@@ -36,6 +37,7 @@ class OrderItem(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id")) # what order is this orderitem part of
     quantity: Mapped[int] = mapped_column(default=1) # least you can order is 1
     price: Mapped[float]
+    order: Mapped["Order"] = relationship(back_populates="items")
 
 
 class Payment(Base):

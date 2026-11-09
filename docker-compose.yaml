@@ -10,8 +10,12 @@ services:
 
         volumes: 
         - pgdata:/var/lib/postgresql/data
-volumes: 
-    pgdata:
   
 # docker compose exec db psql -U promise -d store_api
-
+    redis:
+        image: redis:7-alpine
+        ports:
+        - "6381:6379" # host : service port
+volumes: 
+    pgdata:
+# docker compose exec redis redis-cli
