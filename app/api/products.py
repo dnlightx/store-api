@@ -14,13 +14,14 @@ from sqlalchemy.orm import selectinload
 from app.services.product_cache import get_product_cache
 # logging
 import logging
+from app.services.rate_limiter import rate_limit_products
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/products", tags=["Products"])
 
 
-@router.get("/")
+@router.get("/", dependencies=[Depends(rate_limit_products)])
 async def get_products(db = Depends(get_db), limit: int = Query(20, ge=1, le = 100), offset: int = Query(0, ge=0), search: str = Query(None, min_length=1), min_price: int = Query(None, ge=0), max_price: int = Query(None, ge=0), sort_by: Literal["id", "price", "title"] = "id", sort_order: Literal["asc", "desc"] = "asc"): 
     # limit: 1 <= x <= 100, default of 20. offset, default of 0, greater or equal to 0. search by keyword would be str, def of none or at least 1 char
     # sort by min and max price, sort by price id or title def of id, and then asc or desc
